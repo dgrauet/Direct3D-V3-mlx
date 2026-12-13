@@ -10,7 +10,7 @@ This fork must stay trivially mergeable with upstream:
 - Every difference from the reference is an op substitution or a deviation marked with a comment starting with `MLX:` that gives its reason (no such MLX op, a CUDA-only dependency, a measured framework constraint). `docs/mlx.md` lists them all. An unmarked difference is a bug, including the ones that look like improvements.
 - Reference quirks are ported as they execute (e.g. `prepare_image` feeds the encoder BGR). Fixing one is a deviation the user decides.
 - **Iso-upstream includes the runtime dtype policy.** The reference runs under `torch.autocast("cuda", bfloat16)` with bfloat16 weights: Linear inputs are cast to bfloat16, every LayerNorm/RMSNorm runs in float32, and the DINOv3 features leave the encoder in float32. MLX has no autocast and promotes instead (a float32 array, 0-d included, upcasts a bfloat16 expression), so the casts are explicit. `tests/test_smoke_mlx.py` asserts the denoiser output stays in the weight dtype.
-- The only upstream files touched: `README.md` (MLX section), `.gitignore` (appended entries) and `direct3d/__init__.py` (tolerates a torch-free install).
+- The only upstream files touched: `README.md` (MLX section), `.gitignore` (appended entries), and `direct3d/__init__.py` and `direct3d/schedulers/__init__.py` (both tolerate a torch-free install).
 
 ## Layout
 
