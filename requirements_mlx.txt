@@ -1,0 +1,13 @@
+# Apple-Silicon (MLX) inference: `pip install -r requirements_mlx.txt`.
+# The PyTorch/CUDA reference keeps its own requirements.txt, untouched.
+mlx>=0.32.5
+# DINOv3 ViT and BiRefNet are the community MLX ports shipped in mlx-vlm (mlx_vlm.models.idol).
+mlx-vlm>=0.8.4,<0.9
+numpy
+pillow
+trimesh>=4
+pyfqmr
+huggingface-hub>=0.34
+safetensors
+scikit-image>=0.22,<0.27
+tqdm

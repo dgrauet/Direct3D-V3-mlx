@@ -1,0 +1,9 @@
+# Development only: runs the unmodified PyTorch reference on the CPU next to the MLX port
+# (tests/parity). `pip install -r requirements_mlx.txt -r requirements_parity.txt`.
+torch>=2.5
+torchvision
+# The reference reads `backbone.rope_embeddings`, renamed in transformers 5.
+transformers>=4.57,<4.58
+scipy
+setuptools
+pytest

@@ -23,6 +23,37 @@ Direct3D-V3 generates diverse, high-fidelity 3D meshes by modeling raw SDF voxel
 
 > **The released model generates meshes with substantially finer surface detail than the version evaluated in the paper.** For image conditioning, we now combine features from four DINOv3 layers. Switching to the Muon optimizer both accelerated training convergence and improved the quality of the generated meshes.
 
+## MLX (Apple Silicon)
+
+This fork adds a native [MLX](https://github.com/ml-explore/mlx) port of the Direct3D-V3 cascade for Apple Silicon. The PyTorch code is untouched; every `*_mlx.py` file mirrors the upstream file next to it. See [docs/mlx.md](docs/mlx.md) for the list of ported units, every deviation from the reference and the parity measurements.
+
+**What runs:** background removal (BiRefNet), DINOv3 conditioning, voxelization of the coarse mesh (Metal kernel), the 512 / 1024 / 1536 sparse diffusion stages, sparse marching cubes and hole filling. No PyTorch, CUDA or FlashAttention is needed.
+
+**What does not:** VecShape (coarse mesh generation) and the Qwen-Image normal-map step have no MLX port, so a coarse mesh is required (`--coarse-mesh`), and the reference image is used as given. The Gradio demo is not ported.
+
+```bash
+git clone https://github.com/dgrauet/Direct3D-V3-mlx.git
+cd Direct3D-V3-mlx
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements_mlx.txt
+
+python infer_mlx.py --image assets/input_imgs/6_normal.png --coarse-mesh assets/coarse_meshes/6.obj
+```
+
+```python
+from direct3d.pipeline_mlx import Direct3DV3Pipeline
+
+pipeline = Direct3DV3Pipeline.from_pretrained()
+pipeline("assets/input_imgs/6_normal.png", "assets/coarse_meshes/6.obj", resolution=1024, seed=2026).export("generated.glb")
+```
+
+- **Weights.** `dgrauet/direct3d-v3-1.1-mlx` (bfloat16, converted with [mlx-forge](https://github.com/dgrauet/mlx-forge)) is the default; set `DIRECT3D_MLX_WEIGHTS_DIR` or pass `--model` to use a local directory. The upstream repository layout with FP32 checkpoints loads as well.
+- **DINOv3 is gated.** Accept the licence of `facebook/dinov3-vith16plus-pretrain-lvd1689m` and log in (`hf auth login`). The DINOv3 and BiRefNet models are the MLX ports of [mlx-vlm](https://github.com/Blaizzy/mlx-vlm), reading the original checkpoints.
+- **Seeds.** MLX does not draw the noise torch draws: a seed does not reproduce the mesh of the PyTorch pipeline.
+- **Options.** `infer_mlx.py` takes the options of `infer.py` (`--resolution`, `--steps`, `--cfg`, `--max-tokens`, `--target-faces`, ...).
+
+On an M2 Pro with 32 GB the 512 stage takes under 5 minutes (15 steps, about 12,000 tokens); the 1024 and 1536 stages cost minutes per denoiser forward and need most of the memory. Measurements are in [docs/mlx.md](docs/mlx.md).
+
 ## Version 1.1
 
 We retrained all three stages (512, 1024, and 1536), increasing the number of transformer blocks from 17 to 22 and reducing the decoder hidden size from 8 to 4. On some character designs, version 1.1 produces finer geometric detail and more clearly defined surface patterns, such as engravings on armor.
