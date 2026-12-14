@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 
+import mlx.core as mx
 from PIL import Image
 
 from direct3d.pipeline_mlx import Direct3DV3Pipeline
@@ -11,7 +12,7 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 def load_qwen_editor(device):
-    # MLX: Qwen-Image-2.1-Turbo has no MLX port here; it only runs after VecShape (see inputs_mlx).
+    # MLX: Qwen-Image-2.1-Turbo has no MLX port here.
     raise SystemExit("The Qwen-Image normal-map step has no MLX port yet. Pass --no-enhance.")
 
 
@@ -149,6 +150,16 @@ def main():
         parser.error(str(error))
     vecshape = load_vecshape(args.vecshape_model, args.device) if args.coarse_mesh is None else None
     editor = load_qwen_editor(args.device) if vecshape is not None and not args.no_enhance else None
+    # MLX: unified memory. The reference keeps VecShape on the CPU while Direct3D-V3 holds the GPU;
+    # here both would share the same RAM, so every coarse mesh is generated first and VecShape is
+    # released before the Direct3D-V3 weights are loaded.
+    coarse_meshes = {}
+    if vecshape is not None:
+        for image, _, _ in pairs:
+            print(f"Generating coarse mesh with VecShape: {image}", flush=True)
+            coarse_meshes[image] = generate_coarse_mesh(vecshape, image, args.seed)
+        del vecshape
+        mx.clear_cache()
     if args.checkpoint is None:
         pipe = Direct3DV3Pipeline.from_pretrained(args.model or DEFAULT_MODEL_ID)
     else:
@@ -156,9 +167,8 @@ def main():
     pipe.to(args.device)
     for image, coarse, dest in pairs:
         reference_image = image
-        if vecshape is not None:
-            print(f"Generating coarse mesh with VecShape: {image}", flush=True)
-            coarse = generate_coarse_mesh(vecshape, image, args.seed)
+        if image in coarse_meshes:
+            coarse = coarse_meshes[image]
         if editor is not None:
             print(f"Generating surface normal map with Qwen-Image-2.1-Turbo: {image}", flush=True)
             with Image.open(image) as original:
