@@ -29,7 +29,9 @@ This fork adds a native [MLX](https://github.com/ml-explore/mlx) port of the Dir
 
 **What runs:** background removal (BiRefNet), DINOv3 conditioning, voxelization of the coarse mesh (Metal kernel), the 512 / 1024 / 1536 sparse diffusion stages, sparse marching cubes and hole filling. No PyTorch, CUDA or FlashAttention is needed.
 
-**What does not:** VecShape (coarse mesh generation) and the Qwen-Image normal-map step have no MLX port, so a coarse mesh is required (`--coarse-mesh`), and the reference image is used as given. The Gradio demo is not ported.
+**Coarse mesh:** without `--coarse-mesh`, `infer_mlx.py` generates it with the MLX port of VecShape ([dgrauet/VecShape-mlx](https://github.com/dgrauet/VecShape-mlx)), an optional install (below).
+
+**What does not:** the Qwen-Image normal-map step has no MLX port, so the reference image is used as given: pass `--no-enhance` when VecShape generates the coarse mesh. The Gradio demo is not ported.
 
 ```bash
 git clone https://github.com/dgrauet/Direct3D-V3-mlx.git
@@ -38,6 +40,11 @@ python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements_mlx.txt
 
 python infer_mlx.py --image assets/input_imgs/6_normal.png --coarse-mesh assets/coarse_meshes/6.obj
+
+# Optional: generate the coarse mesh from the image with VecShape
+pip install --no-deps git+https://github.com/dgrauet/VecShape-mlx.git
+pip install opencv-python-headless
+python infer_mlx.py --image assets/input_imgs/0.png --no-enhance
 ```
 
 ```python

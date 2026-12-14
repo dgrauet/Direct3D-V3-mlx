@@ -18,7 +18,8 @@ This fork must stay trivially mergeable with upstream:
 - The two CUDA extensions of `third_party/` are ported inside the file that calls them: `voxelization_mlx.py` (a Metal kernel, `mx.fast.metal_kernel`) and `fill_holes_mlx.py` (numpy).
 - `flash_attn` → `mx.fast.scaled_dot_product_attention`, one window at a time, by blocks of query rows (`sparse_atten_mlx.py`).
 - DINOv3 ViT-H+/16 and BiRefNet are **reused from mlx-vlm** (`mlx_vlm.models.idol`), reading the original Hugging Face checkpoints; do not re-port them.
-- Not ported: VecShape (coarse mesh generator, separate upstream repo) and the Qwen-Image normal-map step. `infer_mlx.py` therefore needs `--coarse-mesh`.
+- VecShape (coarse mesh generator) is ported in its own fork, `dgrauet/VecShape-mlx`; `inputs_mlx.py` imports `vecshape.pipeline_mlx` when `--coarse-mesh` is absent (optional install, `pip install --no-deps`).
+- Not ported: the Qwen-Image normal-map step. Without `--coarse-mesh`, `infer_mlx.py` needs `--no-enhance`.
 
 ## Weights
 

@@ -24,7 +24,8 @@ The MLX port mirrors the PyTorch reference file by file: every `*_mlx.py` sits n
 | `direct3d/utils/fill_holes.py` + `third_party/fill_holes` (CUDA extension) | `fill_holes_mlx.py` (numpy) | reference function over the upstream extension compiled for the CPU, exact |
 | `direct3d/utils/mesh.py` | `mesh_mlx.py` | same library calls |
 | `infer.py` | `infer_mlx.py` | — |
-| `direct3d/utils/inputs.py` VecShape coarse mesh, `infer.py` Qwen-Image normal map | **not ported** (`inputs_mlx.py` raises) | — |
+| `direct3d/utils/inputs.py` `load_vecshape`, `generate_coarse_mesh` | `inputs_mlx.py`, over the MLX port of VecShape ([dgrauet/VecShape-mlx](https://github.com/dgrauet/VecShape-mlx), optional install) | validated in that repository (`MLX.md`) |
+| `infer.py` Qwen-Image normal map | **not ported** (`infer_mlx.py` asks for `--no-enhance`) | — |
 | `app.py` Gradio demo | **not ported** | — |
 
 ## Deviations from the reference
@@ -61,6 +62,7 @@ The reference runs under `torch.autocast("cuda", bfloat16)` with bfloat16 weight
 - `mx.eval` after each transformer block, each decoder chunk and each sampling step (lazy graph, Metal command-buffer budget).
 - The allocator's buffer cache is capped at 2 GB (`CACHE_LIMIT`): measured at 512, process footprint 15.6 GB → 14.3 GB, same time per step.
 - No device moves: `Direct3DV3Pipeline.to()` is a no-op and the encoder is not offloaded between stages.
+- `infer_mlx.py` generates every coarse mesh first, then releases VecShape before loading Direct3D-V3. The reference keeps VecShape on the CPU while Direct3D-V3 holds the GPU and alternates per image; with unified memory both would share the same RAM.
 
 **Weights and models**
 
@@ -103,6 +105,10 @@ Reference pipeline and MLX pipeline on the same background-removed image (`asset
 Token coordinates are identical in every run.
 
 About the bfloat16 row: bfloat16 keeps 8 significant bits, and the error grows smoothly with the steps, without a jump. For scale, the reference denoiser itself run in bfloat16 (`torch.autocast("cpu", bfloat16)`, first forward of the same run) is at 2.7e-3 from its own float32 output, against 4.1e-3 for MLX in bfloat16 (which also includes the bfloat16 DINOv3 encoder).
+
+### Coarse mesh from VecShape
+
+`infer_mlx.py --image assets/input_imgs/54.jpg --no-enhance --resolution 512`, with the VecShape MLX pack: the run completes (VecShape, then the 512 stage on 22,765 tokens) and writes a watertight mesh of 3,331,622 triangles whose front view matches the image. 29 min in all on an M2 Pro 32 GB, peak process footprint 30.4 GB. This is a smoke run: no reference pipeline was run on the same input, and the parity of VecShape itself is measured in its own repository.
 
 ### Not verified
 
