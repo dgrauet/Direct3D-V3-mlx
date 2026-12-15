@@ -19,7 +19,8 @@ This fork must stay trivially mergeable with upstream:
 - `flash_attn` → `mx.fast.scaled_dot_product_attention`, one window at a time, by blocks of query rows (`sparse_atten_mlx.py`).
 - DINOv3 ViT-H+/16 and BiRefNet are **reused from mlx-vlm** (`mlx_vlm.models.idol`), reading the original Hugging Face checkpoints; do not re-port them.
 - VecShape (coarse mesh generator) is ported in its own fork, `dgrauet/VecShape-mlx`; `inputs_mlx.py` imports `vecshape.pipeline_mlx` when `--coarse-mesh` is absent (optional install, `pip install --no-deps`).
-- Not ported: the Qwen-Image normal-map step. Without `--coarse-mesh`, `infer_mlx.py` needs `--no-enhance`.
+- The Qwen-Image normal-map step is **reused from mflux** (`QwenImage21Edit`, pinned to 0.24.0, optional install); `direct3d/utils/qwen_mlx.py` wraps it and adds block streaming. It calls mflux's private loader, hence the exact version check. mflux needs transformers 5, which the parity env cannot have (below): test it in a separate env (`requirements_mlx.txt` + `mflux==0.24.0`); `tests/test_qwen_mlx.py` skips itself without mflux.
+- `--low-ram` streams transformer blocks from the disk in all three models (`checkpoint_mlx.BlockStreamer`, `qwen_mlx.TransformerBlockStreamer`, and `low_ram` in VecShape-mlx). It must never change the output: `tests/test_low_ram_mlx.py` asserts bit-identical forwards.
 
 ## Weights
 

@@ -7,17 +7,24 @@ from PIL import Image
 from direct3d.pipeline_mlx import Direct3DV3Pipeline
 from direct3d.pipeline_mlx import DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ID, DEFAULT_TARGET_FACES, RESOLUTIONS
 from direct3d.utils.inputs_mlx import DEFAULT_VECSHAPE_MODEL_ID, generate_coarse_mesh, load_vecshape
+from direct3d.utils.qwen_mlx import DEFAULT_QWEN_MODEL_ID
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
-def load_qwen_editor(device):
-    # MLX: Qwen-Image-2.1-Turbo has no MLX port here.
-    raise SystemExit("The Qwen-Image normal-map step has no MLX port yet. Pass --no-enhance.")
+def load_qwen_editor(device, model=DEFAULT_QWEN_MODEL_ID, low_ram=False):
+    # MLX: diffusers' QwenImage21Pipeline is replaced by its community MLX port in mflux (optional
+    # install). There is no CPU offload with unified memory; low_ram streams the transformer blocks.
+    from direct3d.utils.qwen_mlx import QwenImage21Editor
+
+    return QwenImage21Editor(model, low_ram=low_ram)
 
 
 def generate_reference_image(editor, image, seed, device, *, prompt_filename="prompt_normal.txt"):
-    raise NotImplementedError("The Qwen-Image normal-map step has no MLX port yet.")
+    prompt_path = Path(__file__).resolve().parent / "assets" / prompt_filename
+    prompt = prompt_path.read_text(encoding="utf-8").strip()
+    # MLX: the seed feeds mx.random, which does not draw the noise of a torch.Generator.
+    return editor(image=image, prompt=prompt, width=1280, height=1280, seed=seed)
 
 
 def generate_clay_render(editor, image, seed, device):
@@ -75,6 +82,17 @@ def main():
         "--no-enhance", action="store_true",
         help="Use the original image for Direct3D-V3. By default, when generating a coarse mesh, "
              "Qwen-Image-2.1-Turbo produces a surface normal map under the Qwen Research License.",
+    )
+    # MLX: the reference always loads "Qwen/Qwen-Image-2.1-Turbo".
+    parser.add_argument(
+        "--qwen-model", default=DEFAULT_QWEN_MODEL_ID,
+        help="Qwen-Image-2.1-Turbo Hub repository ID or local directory, in a layout mflux reads (default: %(default)s)",
+    )
+    # MLX: no counterpart in the reference, which keeps idle models on the CPU.
+    parser.add_argument(
+        "--low-ram", action="store_true",
+        help="Stream the transformer blocks of VecShape, Qwen-Image and Direct3D-V3 from the disk, one in "
+             "memory at a time, and release each auxiliary model once it has run. Same arithmetic, less memory.",
     )
     parser.add_argument("--output", type=Path, help="Output mesh or batch output directory")
     parser.add_argument("--resolution", "--voxel_size", type=int, choices=RESOLUTIONS, default=1024)
@@ -148,11 +166,16 @@ def main():
         pairs = input_pairs(args.image, args.coarse_mesh, output)
     except (ValueError, FileNotFoundError) as error:
         parser.error(str(error))
-    vecshape = load_vecshape(args.vecshape_model, args.device) if args.coarse_mesh is None else None
-    editor = load_qwen_editor(args.device) if vecshape is not None and not args.no_enhance else None
+    vecshape = load_vecshape(args.vecshape_model, args.device, args.low_ram) if args.coarse_mesh is None else None
+    editor = (
+        load_qwen_editor(args.device, args.qwen_model, args.low_ram)
+        if vecshape is not None and not args.no_enhance
+        else None
+    )
     # MLX: unified memory. The reference keeps VecShape on the CPU while Direct3D-V3 holds the GPU;
     # here both would share the same RAM, so every coarse mesh is generated first and VecShape is
-    # released before the Direct3D-V3 weights are loaded.
+    # released before the Direct3D-V3 weights are loaded. The same holds for the Qwen editor, which
+    # the reference offloads to the CPU between its components.
     coarse_meshes = {}
     if vecshape is not None:
         for image, _, _ in pairs:
@@ -160,19 +183,25 @@ def main():
             coarse_meshes[image] = generate_coarse_mesh(vecshape, image, args.seed)
         del vecshape
         mx.clear_cache()
-    if args.checkpoint is None:
-        pipe = Direct3DV3Pipeline.from_pretrained(args.model or DEFAULT_MODEL_ID)
-    else:
-        pipe = Direct3DV3Pipeline.from_single_file(args.checkpoint, resolution=args.resolution, config_repo=args.model)
-    pipe.to(args.device)
-    for image, coarse, dest in pairs:
-        reference_image = image
-        if image in coarse_meshes:
-            coarse = coarse_meshes[image]
-        if editor is not None:
+    reference_images = {}
+    if editor is not None:
+        for image, _, _ in pairs:
             print(f"Generating surface normal map with Qwen-Image-2.1-Turbo: {image}", flush=True)
             with Image.open(image) as original:
-                reference_image = generate_reference_image(editor, original, args.seed, args.device)
+                reference_images[image] = generate_reference_image(editor, original, args.seed, args.device)
+        del editor
+        mx.clear_cache()
+    if args.checkpoint is None:
+        pipe = Direct3DV3Pipeline.from_pretrained(args.model or DEFAULT_MODEL_ID, low_ram=args.low_ram)
+    else:
+        pipe = Direct3DV3Pipeline.from_single_file(
+            args.checkpoint, resolution=args.resolution, config_repo=args.model, low_ram=args.low_ram
+        )
+    pipe.to(args.device)
+    for image, coarse, dest in pairs:
+        reference_image = reference_images.get(image, image)
+        if image in coarse_meshes:
+            coarse = coarse_meshes[image]
         result = pipe(
             reference_image,
             coarse,

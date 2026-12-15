@@ -25,7 +25,7 @@ The MLX port mirrors the PyTorch reference file by file: every `*_mlx.py` sits n
 | `direct3d/utils/mesh.py` | `mesh_mlx.py` | same library calls |
 | `infer.py` | `infer_mlx.py` | — |
 | `direct3d/utils/inputs.py` `load_vecshape`, `generate_coarse_mesh` | `inputs_mlx.py`, over the MLX port of VecShape ([dgrauet/VecShape-mlx](https://github.com/dgrauet/VecShape-mlx), optional install) | validated in that repository (`MLX.md`) |
-| `infer.py` Qwen-Image normal map | **not ported** (`infer_mlx.py` asks for `--no-enhance`) | — |
+| `infer.py` `load_qwen_editor`, `generate_reference_image` over diffusers `QwenImage21Pipeline` | `infer_mlx.py` and `direct3d/utils/qwen_mlx.py`, over the MLX port of that pipeline in [mflux](https://github.com/filipstrand/mflux) 0.24.0 (optional install) | **not compared with the reference**, see below |
 | `app.py` Gradio demo | **not ported** | — |
 
 ## Deviations from the reference
@@ -63,6 +63,22 @@ The reference runs under `torch.autocast("cuda", bfloat16)` with bfloat16 weight
 - The allocator's buffer cache is capped at 2 GB (`CACHE_LIMIT`): measured at 512, process footprint 15.6 GB → 14.3 GB, same time per step.
 - No device moves: `Direct3DV3Pipeline.to()` is a no-op and the encoder is not offloaded between stages.
 - `infer_mlx.py` generates every coarse mesh first, then releases VecShape before loading Direct3D-V3. The reference keeps VecShape on the CPU while Direct3D-V3 holds the GPU and alternates per image; with unified memory both would share the same RAM.
+
+**Qwen-Image normal-map step**
+
+- diffusers' `QwenImage21Pipeline` is not ported here: `direct3d/utils/qwen_mlx.py` calls mflux's port of it (`QwenImage21Edit`), a whole third-party component pinned to mflux 0.24.0. The call keeps the reference's arguments (prompt file, 1280 × 1280) and mflux's defaults for the Turbo checkpoint: the eight sigma nodes of its scheduler config, no classifier-free guidance, reference image resized to an area of 1024², RGBA output.
+- The default checkpoint is `OsaurusAI/Qwen-Image-2.1-Turbo-mflux-8bit` at a pinned revision: the transformer and the text encoder are quantized to 8 bits, where the reference runs `Qwen/Qwen-Image-2.1-Turbo` in bfloat16. `--qwen-model` takes another repository or directory in a layout mflux reads.
+- The seed feeds `mx.random`: it does not give the noise of the reference's `torch.Generator`.
+- `infer_mlx.py` generates every normal map before loading Direct3D-V3 and then releases the editor, as it does for VecShape. The reference offloads the idle Qwen components to the CPU and alternates per image.
+- With `--low-ram` the model is loaded again for every image, the text encoder is dropped once the prompt is encoded, and `TransformerBlockStreamer` gives each transformer block new lazy weights as soon as its output is evaluated, so one block (0.43 GB of the 7.6 GB transformer) is in memory at a time and is read again from the disk at the next step. It needs a checkpoint stored as it runs (not one that mflux quantizes while loading) and refuses any other.
+
+**Low-RAM mode**
+
+`--low-ram` has no counterpart in the reference. It changes where the weights live, not the arithmetic:
+
+- Direct3D-V3: `checkpoint_mlx.BlockStreamer` gives each transformer block of a stage new lazy weights as soon as its output is evaluated, so the block is freed and read again from the disk at the next forward; the background remover is dropped once it has run.
+- VecShape: the same streaming for its DiT, a 2 GB bound on the buffer cache and the image models dropped once the image is encoded (`low_ram` of `VecShapePipeline`, in the VecShape-mlx fork).
+- Qwen-Image: see above.
 
 **Weights and models**
 
@@ -110,7 +126,38 @@ About the bfloat16 row: bfloat16 keeps 8 significant bits, and the error grows s
 
 `infer_mlx.py --image assets/input_imgs/54.jpg --no-enhance --resolution 512`, with the VecShape MLX pack: the run completes (VecShape, then the 512 stage on 22,765 tokens) and writes a watertight mesh of 3,331,622 triangles whose front view matches the image. 29 min in all on an M2 Pro 32 GB, peak process footprint 30.4 GB. This is a smoke run: no reference pipeline was run on the same input, and the parity of VecShape itself is measured in its own repository.
 
+### Qwen-Image normal map
+
+Not a parity measurement: **the diffusers reference was never run** (its bfloat16 checkpoint needs more memory than the 32 GB of the test machine), so nothing here compares mflux's output with the reference's. mflux's own README reports a PSNR of 29.5 dB between its 8-bit edit and diffusers in bfloat16 at 1024² from the same initial noise; that figure was not reproduced.
+
+What was measured, on `assets/input_imgs/54.jpg` with `assets/prompt_normal.txt`, 1280 × 1280, 8 steps, seed 2026, M2 Pro 32 GB:
+
+| Mode | Image | Time | MLX peak: prompt encoding / denoising step / VAE decoding | Peak process footprint |
+| --- | --- | --- | --- | --- |
+| default | a normal map of the input figure (visual check) | 463 s, 47 s per step | 36.8 GB over the whole run | 40.0 GB (swapping) |
+| `--low-ram` | **identical to the default, pixel for pixel** | 424 s, 45 s per step | 12.5 GB / 4.4 GB / 21.7 GB | 19.6 GB |
+
+### Low-RAM mode, end to end
+
+`infer_mlx.py --image assets/input_imgs/54.jpg --resolution 512` (VecShape, Qwen-Image, then the 512 stage on the normal map, 22,765 tokens), seed 2026, M2 Pro 32 GB. Both runs write a watertight mesh of 3,288,432 triangles, and **the two meshes are identical** (vertices and faces, bit for bit). No reference pipeline was run on this input.
+
+| | VecShape and Direct3D-V3 resident, Qwen-Image in low-RAM mode | `--low-ram` on all three |
+| --- | --- | --- |
+| Total time | 2159 s | 2140 s |
+| Peak process footprint | 35.5 GB | 19.9 GB |
+| VecShape sampling (footprint, sampled every 10 s) | 13.0 GB | 4.1 GB |
+| VecShape grid and mesh | 25.6 GB | 11.0 GB |
+| Qwen-Image denoising | 5.5 GB | 5.7 GB |
+| Direct3D-V3 512 stage | 15.4 GB | 6.7 GB |
+
+The per-stage figures come from a 10 s sampler and miss short spikes. In low-RAM mode the peak of the run is the VAE decoding of the Qwen-Image step (MLX peak 21.7 GB), which this mode does not change.
+
+`tests/test_qwen_mlx.py` checks block streaming on a small random transformer: same output as with resident weights over a cache-filling and a cache-reading pass, every block parameter replaced after use by a new array equal to the stored one, and a checkpoint not stored as it runs refused.
+
 ### Not verified
+
+- The Qwen-Image step against the diffusers reference, any checkpoint other than the default 8-bit pack (the bfloat16 original included), more than one image and seed.
+- `--low-ram` with several images, at 1024 and 1536, and on a machine with less than 32 GB.
 
 - The reference in bfloat16 on CUDA (its production dtype and device). The bfloat16 comparison above is against the float32 reference.
 - The 1024 stage over its 15 production steps, the 1024 stage in bfloat16, the 1536 stage beyond one forward and the 1536 stage in float32: only the settings listed in the table were compared. No full 512 → 1024 → 1536 cascade was run end to end on either side.

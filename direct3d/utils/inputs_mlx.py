@@ -6,7 +6,7 @@ import trimesh
 DEFAULT_VECSHAPE_MODEL_ID = "dgrauet/vecshape-mlx"
 
 
-def load_vecshape(model, device):
+def load_vecshape(model, device, low_ram=False):
     try:
         # MLX: the MLX port of VecShape lives in the dgrauet/VecShape-mlx fork.
         from vecshape.pipeline_mlx import VecShapePipeline
@@ -19,6 +19,9 @@ def load_vecshape(model, device):
             "'pip install opencv-python-headless', or pass an aligned coarse mesh with --coarse-mesh."
         ) from error
 
+    if low_ram:
+        # MLX: no counterpart in the reference; needs a VecShape-mlx that has the option.
+        return VecShapePipeline.from_pretrained(model, low_ram=True).to(device)
     return VecShapePipeline.from_pretrained(model).to(device)
 
 
