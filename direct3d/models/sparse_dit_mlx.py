@@ -239,6 +239,8 @@ class SparseDiT(nn.Module):
             self.cam_decoder = CamDecoder(hidden_size, cam_channels, context_dim, num_heads, qk_norm, qkv_bias)
         self.x_embedder = nn.Linear(in_channels * patch_size**3, hidden_size, bias=True)
         self.t_embedder = TimestepEmbedder(hidden_size, hidden_size * 4)
+        # MLX: set by the loader in low-RAM mode (checkpoint_mlx.BlockStreamer).
+        self._streamer = None
         self.blocks = [
             SparseDiTBlock(
                 hidden_size=hidden_size,
@@ -295,6 +297,9 @@ class SparseDiT(nn.Module):
             )
             # MLX: evaluate block by block to stay inside the Metal command-buffer budget.
             mx.eval(s)
+            # MLX: low-RAM mode frees the weights of the block; they are read again at the next forward.
+            if self._streamer is not None:
+                self._streamer.release(layer)
             if layer < self.depth // 2:
                 skip_value_list.append(s)
         x = x.reshape(-1, self.patch_size**3, self.in_channels)

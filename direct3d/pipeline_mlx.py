@@ -53,13 +53,17 @@ class Direct3DV3Pipeline:
     """Generate a mesh from a reference image and aligned coarse geometry."""
 
     def __init__(
-        self, repo, *, image_encoder, torch_dtype, revision, local_files_only, stages=RESOLUTIONS, checkpoint=None
+        self, repo, *, image_encoder, torch_dtype, revision, local_files_only, stages=RESOLUTIONS, checkpoint=None,
+        low_ram=False,
     ):
         from .models.image_encoder_mlx import DINOv3FeatureExtractor
 
         local = Path(repo).expanduser()
         self.repo = local if local.is_dir() else str(repo)
         self._stages = stages
+        # MLX: no counterpart in the reference. Streams the transformer blocks of every stage from the
+        # disk and drops the background remover once it has run. The arithmetic is unchanged.
+        self.low_ram = low_ram
         self.revision = revision
         self.local_files_only = local_files_only
         try:
@@ -102,6 +106,7 @@ class Direct3DV3Pipeline:
         torch_dtype=None,
         revision=None,
         local_files_only=False,
+        low_ram=False,
     ):
         """Load from a Hugging Face model ID or a directory with per-stage safetensors."""
         # MLX: DIRECT3D_MLX_WEIGHTS_DIR points the default model at a local directory.
@@ -113,6 +118,7 @@ class Direct3DV3Pipeline:
             torch_dtype=torch_dtype,
             revision=revision,
             local_files_only=local_files_only,
+            low_ram=low_ram,
         )
 
     @classmethod
@@ -126,6 +132,7 @@ class Direct3DV3Pipeline:
         torch_dtype=None,
         revision=None,
         local_files_only=False,
+        low_ram=False,
     ):
         """Load a standalone stage to generate geometry at its native resolution."""
         path = Path(checkpoint).expanduser()
@@ -147,6 +154,7 @@ class Direct3DV3Pipeline:
             local_files_only=local_files_only,
             stages=(resolution,),
             checkpoint=path,
+            low_ram=low_ram,
         )
 
     def _model_file(self, filename):
@@ -179,7 +187,9 @@ class Direct3DV3Pipeline:
         if config["resolution"] != resolution:
             raise ValueError(f"Expected the {resolution} stage config in {folder}.")
         path = checkpoint or self._model_file(f"{folder}.safetensors" if self._pack else f"{folder}/model.safetensors")
-        return config, load_denoiser(path, config["denoiser"], self.dtype, allow_wrapped=checkpoint is not None)
+        return config, load_denoiser(
+            path, config["denoiser"], self.dtype, allow_wrapped=checkpoint is not None, low_ram=self.low_ram
+        )
 
     def to(self, device):
         """MLX: unified memory, there is no device to move to. Kept for call compatibility."""
@@ -236,6 +246,10 @@ class Direct3DV3Pipeline:
             raise ValueError("target_faces must be an integer of at least 10000.")
         mesh = load_coarse(coarse_mesh)
         foreground = image if background_removed else self.remove_background(image)
+        if self.low_ram:
+            # MLX: the background remover is loaded again for the next image.
+            self._remover = None
+            mx.clear_cache()
         pixels = prepare_image(foreground)
         vertices = np.asarray(mesh.vertices, dtype=np.float32)
         faces = np.asarray(mesh.faces, dtype=np.int32)
