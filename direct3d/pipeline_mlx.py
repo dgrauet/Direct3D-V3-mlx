@@ -64,6 +64,7 @@ class Direct3DV3Pipeline:
         # MLX: no counterpart in the reference. Streams the transformer blocks of every stage from the
         # disk and drops the background remover once it has run. The arithmetic is unchanged.
         self.low_ram = low_ram
+        self.device = None
         self.revision = revision
         self.local_files_only = local_files_only
         try:
@@ -193,6 +194,7 @@ class Direct3DV3Pipeline:
 
     def to(self, device):
         """MLX: unified memory, there is no device to move to. Kept for call compatibility."""
+        self.device = device
         return self
 
     @property

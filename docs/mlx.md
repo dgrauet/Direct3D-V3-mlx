@@ -25,8 +25,8 @@ The MLX port mirrors the PyTorch reference file by file: every `*_mlx.py` sits n
 | `direct3d/utils/mesh.py` | `mesh_mlx.py` | same library calls |
 | `infer.py` | `infer_mlx.py` | — |
 | `direct3d/utils/inputs.py` `load_vecshape`, `generate_coarse_mesh` | `inputs_mlx.py`, over the MLX port of VecShape ([dgrauet/VecShape-mlx](https://github.com/dgrauet/VecShape-mlx), optional install) | validated in that repository (`MLX.md`) |
-| `infer.py` `load_qwen_editor`, `generate_reference_image` over diffusers `QwenImage21Pipeline` | `infer_mlx.py` and `direct3d/utils/qwen_mlx.py`, over the MLX port of that pipeline in [mflux](https://github.com/filipstrand/mflux) 0.24.0 (optional install) | **not compared with the reference**, see below |
-| `app.py` Gradio demo | **not ported** | — |
+| `infer.py` `load_qwen_editor`, `generate_reference_image` over diffusers `QwenImage21Pipeline` | `infer_mlx.py` and `direct3d/utils/qwen_mlx.py`, over the MLX port of that pipeline in [mflux](https://github.com/filipstrand/mflux) 0.24.0 (optional install) | diffusers pipeline, one image, injected noise, see below |
+| `app.py` Gradio demo | `app_mlx.py` | one generation through its API against `infer_mlx.py`, see below |
 
 ## Deviations from the reference
 
@@ -63,6 +63,12 @@ The reference runs under `torch.autocast("cuda", bfloat16)` with bfloat16 weight
 - The allocator's buffer cache is capped at 2 GB (`CACHE_LIMIT`): measured at 512, process footprint 15.6 GB → 14.3 GB, same time per step.
 - No device moves: `Direct3DV3Pipeline.to()` is a no-op and the encoder is not offloaded between stages.
 - `infer_mlx.py` generates every coarse mesh first, then releases VecShape before loading Direct3D-V3. The reference keeps VecShape on the CPU while Direct3D-V3 holds the GPU and alternates per image; with unified memory both would share the same RAM.
+
+**Gradio demo**
+
+- An MLX array that is still lazy (the weights `mx.load` maps, among others) can only be evaluated by the thread that created it (MLX 0.32.5: `There is no Stream(gpu, 0) in current thread`), and Gradio runs each event, and each step of a generator, on any thread of its pool. `app_mlx.py` loads the models and runs every step of `generate` on one dedicated thread (`MLX_THREAD`, `on_mlx_thread`). A cancelled generation finishes its current step before the next one starts.
+- The three models stay loaded between generations, as in `app.py`. Without `--low-ram` their weights stay resident once used (about 9 GB for VecShape, 17 GB for Qwen-Image, 2.8 GB per Direct3D-V3 stage); with `--low-ram` they are streamed or loaded again for each generation.
+- `main` loads the Qwen-Image editor itself, to pass `--qwen-model` and `--low-ram`, and hands it to `build_demo`.
 
 **Qwen-Image normal-map step**
 
@@ -128,9 +134,27 @@ About the bfloat16 row: bfloat16 keeps 8 significant bits, and the error grows s
 
 ### Qwen-Image normal map
 
-Not a parity measurement: **the diffusers reference was never run** (its bfloat16 checkpoint needs more memory than the 32 GB of the test machine), so nothing here compares mflux's output with the reference's. mflux's own README reports a PSNR of 29.5 dB between its 8-bit edit and diffusers in bfloat16 at 1024² from the same initial noise; that figure was not reproduced.
+`tests/parity/compare_qwen_image.py`: the diffusers pipeline (diffusers 0.43.0, `Qwen/Qwen-Image-2.1-Turbo` in bfloat16, torch 2.15 on the GPU of the Mac) against mflux, on `assets/input_imgs/54.jpg` with `assets/prompt_normal.txt`, 1280 × 1280, 8 steps. The same initial noise is injected on both sides. The reference runs unmodified except that its attention is computed by blocks of 1024 query rows, and that its text encoder runs in a process of its own so that the model fits in 32 GB. The resized input image, the image token positions and the sigmas are identical on both sides.
 
-What was measured, on `assets/input_imgs/54.jpg` with `assets/prompt_normal.txt`, 1280 × 1280, 8 steps, seed 2026, M2 Pro 32 GB:
+| MLX side | Latents, first step (relative error) | Latents, last step | Final RGB image, mean difference | PSNR |
+| --- | --- | --- | --- | --- |
+| 8-bit pack, as `infer_mlx.py` runs it | 1.3e-3 | 2.2e-2 | 2.5/255 (4.0% of values off by more than 8) | 36.2 dB |
+| 8-bit pack, text embeddings of the reference | 1.2e-3 | 2.4e-2 | 2.3/255 (4.3%) | 35.8 dB |
+| original bfloat16 transformer, text embeddings of the reference | 1.2e-3 | 1.3e-2 | 1.35/255 (1.3%) | 40.4 dB |
+
+The error grows smoothly over the steps. The condition latents (VAE encoder: float32 in mflux, bfloat16 in the reference) differ by 1.4e-2 in all three runs.
+
+The text embeddings differ more, mostly on the image tokens of the flat background:
+
+| Text encoder | Image tokens (relative error) | Text tokens |
+| --- | --- | --- |
+| mflux, 8-bit pack | 0.38 | 3.6e-2 |
+| mflux, original bfloat16 weights | 0.22 | 1.9e-2 |
+| the reference itself, CPU against GPU, bfloat16 | 0.25 | 2.0e-2 |
+
+With the original weights mflux is as far from the reference as the reference is from itself on another device, so this comparison shows no error in the encoder port; the 8-bit weights add to it. The first two rows of the previous table show that the effect on the image is small.
+
+Memory and time of `direct3d/utils/qwen_mlx.py` on the same image, prompt and size, seed 2026, M2 Pro 32 GB:
 
 | Mode | Image | Time | MLX peak: prompt encoding / denoising step / VAE decoding | Peak process footprint |
 | --- | --- | --- | --- | --- |
@@ -154,13 +178,23 @@ The per-stage figures come from a 10 s sampler and miss short spikes. In low-RAM
 
 `tests/test_qwen_mlx.py` checks block streaming on a small random transformer: same output as with resident weights over a cache-filling and a cache-reading pass, every block parameter replaced after use by a new array equal to the stored one, and a checkpoint not stored as it runs refused.
 
+The 512 → 1024 cascade (`--image assets/input_imgs/6_normal.png --coarse-mesh assets/coarse_meshes/6.obj --resolution 1024`, 15 steps per stage, bfloat16 pack, 4,000,000 target triangles), with and without `--low-ram`: **identical meshes**, 2809 s against 2817 s, peak process footprint 19.5 GB against 25.8 GB. The simplified mesh is not watertight in either run; whether it was before simplification was not checked. This is a run of the MLX pipeline against itself, not against the reference.
+
+### Gradio demo
+
+`app_mlx.py --low-ram` with gradio 6.32.0, one generation requested through the demo's API with the settings of the run above (54.jpg, 512, normal map on, seed 2026, 4,000,000 target triangles): **the mesh is identical to the one `infer_mlx.py --low-ram` writes** (vertices and faces, bit for bit). 2336 s, while other programs were compiling on the machine; peak process footprint 23.7 GB (`/usr/bin/time -l`). The page was opened in a browser (layout, examples, empty viewer, no console error). `tests/test_app_mlx.py` checks that every step of a generation, its cancellation included, runs on the MLX thread.
+
+A second session, without the normal map: one generation cancelled after 90 s, then 54.jpg and 6.png generated one after the other by the same server. Both meshes are identical, bit for bit, to those of `infer_mlx.py --no-enhance --low-ram` (3,331,622 and 1,724,018 triangles); peak process footprint 17.1 GB. A cancellation takes effect at the end of the running step of the generator, and the whole VecShape call is one step: the next generation waited for it (2785 s in all for 54.jpg), and `gradio_client` reports a timeout after 5 s although the request was received.
+
+Not run: the PyTorch demo side by side, a generation started by hand from the page and shown in its viewer, the demo without `--low-ram`.
+
 ### Not verified
 
-- The Qwen-Image step against the diffusers reference, any checkpoint other than the default 8-bit pack (the bfloat16 original included), more than one image and seed.
-- `--low-ram` with several images, at 1024 and 1536, and on a machine with less than 32 GB.
+- The Qwen-Image step: more than one image and noise draw, the reference on CUDA or in float32, the original text encoder and transformer together on the MLX side.
+- `--low-ram` at 1536, with several images in one `infer_mlx.py` call, and on a machine with less than 32 GB.
 
 - The reference in bfloat16 on CUDA (its production dtype and device). The bfloat16 comparison above is against the float32 reference.
-- The 1024 stage over its 15 production steps, the 1024 stage in bfloat16, the 1536 stage beyond one forward and the 1536 stage in float32: only the settings listed in the table were compared. No full 512 → 1024 → 1536 cascade was run end to end on either side.
+- Against the reference: the 1024 stage over its 15 production steps, the 1024 stage in bfloat16, the 1536 stage beyond one forward and the 1536 stage in float32: only the settings listed in the table were compared. No full 512 → 1024 → 1536 cascade was run end to end on either side.
 - The CUDA builds of the two extensions: the oracle is the same source compiled for the CPU (floating-point contraction may differ on a GPU).
 - Release 1.0 weights (depth 17, float16) and any quantized pack.
 - `pyfqmr` simplification is the same library call on both sides and was not compared.
@@ -172,7 +206,7 @@ Measured on a MacBook Pro M2 Pro, 32 GB, MLX 0.32.5, bfloat16 weights, example 6
 | Stage | Tokens | Time per denoiser forward | Notes |
 | --- | --- | --- | --- |
 | 512 | 11,758 | 9.4 s (18.8 s per step with CFG) | full stage, 15 steps: 4 min 42 s; process footprint 14.3 GB over 6 steps with the three stages loaded |
-| 1024 | 53,913 | 143 s in float32 (bfloat16 not timed) | MLX peak 18.9 GB in float32 |
+| 1024 | 53,913 | 83 s (165 s per step with CFG); 143 s in float32 | full stage, 15 steps: 41 min; MLX peak 18.9 GB in float32 |
 | 1536 | 125,096 | 349 s | MLX peak 19.4 GB; one forward measured |
 
 A step inside the CFG interval costs two forwards (all 15 steps of the recorded 512 run: 30 forwards). At these rates the 1536 stage alone takes hours on this machine; a full cascade was not timed.
