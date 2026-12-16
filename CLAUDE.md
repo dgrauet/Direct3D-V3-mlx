@@ -14,12 +14,13 @@ This fork must stay trivially mergeable with upstream:
 
 ## Layout
 
-- `direct3d/pipeline_mlx.py`, `direct3d/models/*_mlx.py`, `direct3d/schedulers/*_mlx.py`, `direct3d/utils/*_mlx.py`, `infer_mlx.py`: the port.
+- `direct3d/pipeline_mlx.py`, `direct3d/models/*_mlx.py`, `direct3d/schedulers/*_mlx.py`, `direct3d/utils/*_mlx.py`, `infer_mlx.py`, `app_mlx.py`: the port.
 - The two CUDA extensions of `third_party/` are ported inside the file that calls them: `voxelization_mlx.py` (a Metal kernel, `mx.fast.metal_kernel`) and `fill_holes_mlx.py` (numpy).
 - `flash_attn` → `mx.fast.scaled_dot_product_attention`, one window at a time, by blocks of query rows (`sparse_atten_mlx.py`).
 - DINOv3 ViT-H+/16 and BiRefNet are **reused from mlx-vlm** (`mlx_vlm.models.idol`), reading the original Hugging Face checkpoints; do not re-port them.
 - VecShape (coarse mesh generator) is ported in its own fork, `dgrauet/VecShape-mlx`; `inputs_mlx.py` imports `vecshape.pipeline_mlx` when `--coarse-mesh` is absent (optional install, `pip install --no-deps`).
 - The Qwen-Image normal-map step is **reused from mflux** (`QwenImage21Edit`, pinned to 0.24.0, optional install); `direct3d/utils/qwen_mlx.py` wraps it and adds block streaming. It calls mflux's private loader, hence the exact version check. mflux needs transformers 5, which the parity env cannot have (below): test it in a separate env (`requirements_mlx.txt` + `mflux==0.24.0`); `tests/test_qwen_mlx.py` skips itself without mflux.
+- `app_mlx.py` (Gradio demo, optional `gradio==6.32.0`) loads and runs the models on one thread (`MLX_THREAD`): a lazy MLX array can only be evaluated by the thread that created it, and Gradio calls from a thread pool. `tests/test_app_mlx.py` skips itself without gradio.
 - `--low-ram` streams transformer blocks from the disk in all three models (`checkpoint_mlx.BlockStreamer`, `qwen_mlx.TransformerBlockStreamer`, and `low_ram` in VecShape-mlx). It must never change the output: `tests/test_low_ram_mlx.py` asserts bit-identical forwards.
 
 ## Weights
@@ -37,6 +38,7 @@ This fork must stay trivially mergeable with upstream:
 - `.venv` is a uv-managed Python 3.12 env (`uv pip install --python .venv/bin/python -r requirements_mlx.txt -r requirements_parity.txt`); it has no pip.
 - `tests/parity/_reference.py` runs the **unmodified reference** on the CPU in float32 with a `flash_attn` stand-in; `tests/parity/cuda_stand_ins.py` compiles the upstream `.cu` sources for the CPU (prelude + rewritten kernel launch, built into `tests/parity/.build`). Expected values are never derived by hand.
 - `tests/parity/compare_pipeline_pytorch.py` is the pipeline gate: reference pipeline vs MLX pipeline on the same image, mesh and injected noise, recording every denoiser forward and every stage mesh. Needs the weights; run manually. Results live in `docs/mlx.md`.
+- `tests/parity/compare_qwen_image.py` compares the Qwen-Image step with diffusers, one stage per process: the torch stages need an env with `diffusers>=0.41` (transformers 5), the MLX stage the mflux env. Run manually.
 - transformers must stay `<4.58` for the parity env: the reference reads `backbone.rope_embeddings`, renamed in transformers 5.
 
 ## Workflow

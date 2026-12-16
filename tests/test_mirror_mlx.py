@@ -26,6 +26,7 @@ PAIRS = [
     "direct3d/utils/sparse_mc",
     "direct3d/utils/voxelization",
     "infer",
+    "app",
 ]
 
 

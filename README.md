@@ -31,9 +31,9 @@ This fork adds a native [MLX](https://github.com/ml-explore/mlx) port of the Dir
 
 **Coarse mesh:** without `--coarse-mesh`, `infer_mlx.py` generates it with the MLX port of VecShape ([dgrauet/VecShape-mlx](https://github.com/dgrauet/VecShape-mlx)), an optional install (below).
 
-**Normal map:** as in `infer.py`, when VecShape generates the coarse mesh, Qwen-Image-2.1-Turbo turns the image into a surface normal map for Direct3D-V3. This step runs on the MLX port of the Qwen-Image pipeline in [mflux](https://github.com/filipstrand/mflux), an optional install (below), with an 8-bit pack of the model under the Qwen Research License. Pass `--no-enhance` to skip it. It was not compared with the diffusers reference.
+**Normal map:** as in `infer.py`, when VecShape generates the coarse mesh, Qwen-Image-2.1-Turbo turns the image into a surface normal map for Direct3D-V3. This step runs on the MLX port of the Qwen-Image pipeline in [mflux](https://github.com/filipstrand/mflux), an optional install (below), with an 8-bit pack of the model under the Qwen Research License. Pass `--no-enhance` to skip it. On one image, from the same noise, it gives the diffusers image within 2.5/255 on average (PSNR 36 dB).
 
-**What does not run:** the Gradio demo is not ported.
+**Gradio demo:** `app_mlx.py` is the port of `app.py` (`pip install gradio==6.32.0`, plus the two optional installs below).
 
 ```bash
 git clone https://github.com/dgrauet/Direct3D-V3-mlx.git
@@ -51,6 +51,10 @@ python infer_mlx.py --image assets/input_imgs/0.png --no-enhance
 # Optional: add the Qwen-Image normal-map step (17 GB download)
 pip install mflux==0.24.0
 python infer_mlx.py --image assets/input_imgs/0.png --low-ram
+
+# Optional: the Gradio demo
+pip install gradio==6.32.0
+python app_mlx.py --low-ram
 ```
 
 ```python
@@ -66,7 +70,7 @@ pipeline("assets/input_imgs/6_normal.png", "assets/coarse_meshes/6.obj", resolut
 - **Low-RAM mode.** `--low-ram` streams the transformer blocks of VecShape, Qwen-Image and Direct3D-V3 from the disk, one in memory at a time, and releases each auxiliary model once it has run. The result is identical and the speed is the same. On one image at 512 the peak process footprint went from 35.5 GB to 19.9 GB; what remains is the VAE decoding of the Qwen-Image step. Without `--low-ram` the Qwen-Image step alone peaks near 37 GB.
 - **Options.** `infer_mlx.py` takes the options of `infer.py` (`--resolution`, `--steps`, `--cfg`, `--max-tokens`, `--target-faces`, ...).
 
-On an M2 Pro with 32 GB the 512 stage takes under 5 minutes (15 steps, about 12,000 tokens); the 1024 and 1536 stages cost minutes per denoiser forward and need most of the memory. Measurements are in [docs/mlx.md](docs/mlx.md).
+On an M2 Pro with 32 GB the 512 stage takes under 5 minutes (15 steps, about 12,000 tokens); the 1024 stage takes about 41 minutes (54,000 tokens), and the 1536 stage costs minutes per denoiser forward and needs most of the memory. Measurements are in [docs/mlx.md](docs/mlx.md).
 
 ## Version 1.1
 
