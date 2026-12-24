@@ -1,0 +1,9 @@
+[intendant]
+version = "1"
+stack = "auto"
+enforcement = "advisory"
+
+[exemptions]
+RL002 = "Upstream commits do not follow Conventional Commits; CI checks the commits of each pull request"
+RL003 = "Iso-upstream fork with no versioning of its own — release-please does not apply"
+SA005 = "Automated dependency bumps would conflict with the iso-upstream requirements.txt"
