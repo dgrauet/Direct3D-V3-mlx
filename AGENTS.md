@@ -45,6 +45,7 @@ This fork must stay trivially mergeable with upstream:
 
 - Commit messages follow Conventional Commits. All repo content is written in English.
 - `upstream` remote is fetch-only (push URL disabled).
+- Run `pre-commit install` once per clone, otherwise the secret scan does not run at commit time. gitleaks covers every file; the whitespace hooks only see the port files (`files` pattern in `.pre-commit-config.yaml`), so extend the pattern when a port file has a new kind of path.
 
 ## CI and the macOS runner budget
 
