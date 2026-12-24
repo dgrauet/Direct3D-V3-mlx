@@ -6,8 +6,8 @@
 
 ## Context
 
-This repository is an iso-upstream fork: upstream files are not modified, and the MLX port
-lives in files next to them (see `AGENTS.md`). It still needs the repository standards used by
+This repository is an iso-upstream fork: the MLX port lives in files next to the upstream
+ones, which stay unmodified apart from the few exceptions listed in `AGENTS.md`. It still needs the repository standards used by
 the sibling MLX ports: CI, commit messages, secret scan, changelog, decision records.
 
 [intendant](https://github.com/dgrauet/intendant) describes these standards as rules and
