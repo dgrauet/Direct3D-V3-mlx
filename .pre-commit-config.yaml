@@ -1,0 +1,34 @@
+# Enable once per clone: `pre-commit install`.
+#
+# This fork stays iso-upstream, so the hooks that rewrite files only run on the files the
+# port adds. It is an allowlist: a file that upstream adds later is left alone. The other
+# hooks only read, and run on the whole repository.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        files: &port_files |
+          (?x)^(
+            .*_mlx\.(py|txt)|
+            conftest\.py|
+            requirements_parity\.txt|
+            tests/parity/.*|
+            docs/mlx\.md|
+            docs/adr/.*|
+            (AGENTS|CHANGELOG)\.md|
+            \.intendant\.toml|
+            \.pre-commit-config\.yaml|
+            \.github/workflows/ci\.yml|
+            \.github/scripts/ci-plan\.sh
+          )$
+      - id: end-of-file-fixer
+        files: *port_files
+      - id: check-yaml
+      - id: check-toml
+      - id: detect-private-key
+  # Scans the staged changes of each commit, whatever the file.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
+    hooks:
+      - id: gitleaks
